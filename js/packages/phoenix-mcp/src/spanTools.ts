@@ -34,6 +34,37 @@ Expected return:
     "nextCursor": "cursor_for_pagination"
   }`;
 
+const DELETE_SPAN_DESCRIPTION = `Delete a span by its identifier.
+
+WARNING: This action is irreversible.
+
+Example usage:
+  Delete span "span123"
+
+Expected return:
+  Confirmation of deletion.`;
+
+const DELETE_TRACE_DESCRIPTION = `Delete a trace by its identifier.
+
+WARNING: This action is irreversible. This will delete all spans within the trace.
+
+Example usage:
+  Delete trace "trace456"
+
+Expected return:
+  Confirmation of deletion.`;
+
+const CREATE_SPANS_DESCRIPTION = `Create spans programmatically in a project.
+
+This allows you to ingest span data directly without using OpenTelemetry.
+Useful for importing trace data from other sources.
+
+Example usage:
+  Create a span with name "llm-call" in project "my-project"
+
+Expected return:
+  Confirmation of span creation.`;
+
 const GET_SPAN_ANNOTATIONS_DESCRIPTION = `Get span annotations for a list of span IDs.
 
 Span annotations provide additional metadata, scores, or labels for spans. They can be created
@@ -194,6 +225,83 @@ export const initializeSpanTools = ({
               2
             ),
           },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "delete-span",
+    DELETE_SPAN_DESCRIPTION,
+    {
+      span_identifier: z.string().describe("The span ID to delete"),
+    },
+    async ({ span_identifier }) => {
+      await client.DELETE("/v1/spans/{span_identifier}", {
+        params: {
+          path: { span_identifier },
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: `Span ${span_identifier} deleted successfully.` },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "delete-trace",
+    DELETE_TRACE_DESCRIPTION,
+    {
+      trace_identifier: z.string().describe("The trace ID to delete"),
+    },
+    async ({ trace_identifier }) => {
+      await client.DELETE("/v1/traces/{trace_identifier}", {
+        params: {
+          path: { trace_identifier },
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: `Trace ${trace_identifier} and all its spans deleted successfully.` },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "create-spans",
+    CREATE_SPANS_DESCRIPTION,
+    {
+      projectIdentifier: z.string().describe("Project name or ID"),
+      spans: z.array(z.object({
+        name: z.string().describe("Name of the span"),
+        span_kind: z.string().default("UNKNOWN").describe("Type of span (CHAIN, LLM, RETRIEVER, EMBEDDING, TOOL, AGENT, etc)"),
+        start_time: z.string().describe("ISO timestamp when span started"),
+        end_time: z.string().describe("ISO timestamp when span ended"),
+        context: z.object({
+          trace_id: z.string().describe("Trace ID (hex format)"),
+          span_id: z.string().describe("Span ID (hex format)"),
+        }).describe("Span context"),
+        parent_id: z.string().optional().describe("Parent span ID if this is a child span"),
+        attributes: z.record(z.unknown()).optional().describe("Span attributes"),
+        status_code: z.string().default("OK").describe("Status code (OK, ERROR, UNSET)"),
+        status_message: z.string().optional(),
+      })).describe("Array of spans to create"),
+    },
+    async ({ projectIdentifier, spans }) => {
+      await client.POST("/v1/projects/{project_identifier}/spans", {
+        params: {
+          path: { project_identifier: projectIdentifier },
+        },
+        body: {
+          data: spans,
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: `Created ${spans.length} span(s) in project ${projectIdentifier} successfully.` },
         ],
       };
     }

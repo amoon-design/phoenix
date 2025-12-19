@@ -92,6 +92,74 @@ Expected return:
     "message": "Successfully added examples to dataset"
   }`;
 
+const GET_DATASET_DESCRIPTION = `Get a dataset by ID.
+
+Example usage:
+  Get details for dataset "RGF0YXNldDox"
+
+Expected return:
+  Dataset object with full details including name, description, and metadata.`;
+
+const DELETE_DATASET_DESCRIPTION = `Delete a dataset by ID.
+
+WARNING: This action is irreversible. All examples in the dataset will be deleted.
+
+Example usage:
+  Delete dataset "RGF0YXNldDox"
+
+Expected return:
+  Confirmation of deletion.`;
+
+const CREATE_DATASET_DESCRIPTION = `Create a new dataset with examples.
+
+Creates a dataset with the provided examples. Each example should have an input and output.
+
+Example usage:
+  Create a dataset called "qa-pairs" with some question-answer examples
+
+Expected return:
+  The created dataset details including ID.`;
+
+const LIST_DATASET_VERSIONS_DESCRIPTION = `List all versions of a dataset.
+
+Datasets are versioned - this shows the history of changes.
+
+Example usage:
+  Show me all versions of dataset "RGF0YXNldDox"
+
+Expected return:
+  Array of dataset versions with timestamps.`;
+
+const EXPORT_DATASET_CSV_DESCRIPTION = `Export a dataset as CSV format.
+
+Downloads the dataset examples in CSV format for use in spreadsheets or other tools.
+
+Example usage:
+  Export dataset "RGF0YXNldDox" as CSV
+
+Expected return:
+  CSV formatted string of the dataset.`;
+
+const EXPORT_DATASET_OPENAI_EVALS_DESCRIPTION = `Export a dataset in OpenAI Evals JSONL format.
+
+Exports the dataset in a format compatible with OpenAI's evaluation framework.
+
+Example usage:
+  Export dataset for OpenAI evals
+
+Expected return:
+  JSONL formatted string.`;
+
+const EXPORT_DATASET_OPENAI_FT_DESCRIPTION = `Export a dataset in OpenAI Fine-tuning JSONL format.
+
+Exports the dataset in a format ready for OpenAI fine-tuning jobs.
+
+Example usage:
+  Export dataset for fine-tuning
+
+Expected return:
+  JSONL formatted string.`;
+
 export const initializeDatasetTools = ({
   client,
   server,
@@ -226,6 +294,181 @@ export const initializeDatasetTools = ({
               2
             ),
           },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "get-dataset",
+    GET_DATASET_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset"),
+    },
+    async ({ datasetId }) => {
+      const response = await client.GET("/v1/datasets/{id}", {
+        params: {
+          path: { id: datasetId },
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: JSON.stringify(response.data?.data, null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "delete-dataset",
+    DELETE_DATASET_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset to delete"),
+    },
+    async ({ datasetId }) => {
+      await client.DELETE("/v1/datasets/{id}", {
+        params: {
+          path: { id: datasetId },
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: `Dataset ${datasetId} deleted successfully.` },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "create-dataset",
+    CREATE_DATASET_DESCRIPTION,
+    {
+      name: z.string().describe("Name for the new dataset"),
+      description: z.string().optional().describe("Description of the dataset"),
+      examples: z.array(
+        z.object({
+          input: z.record(z.any()).describe("Input data for the example"),
+          output: z.record(z.any()).describe("Expected output for the example"),
+          metadata: z.record(z.any()).optional().describe("Optional metadata"),
+        })
+      ).describe("Array of examples to add to the dataset"),
+    },
+    async ({ name, description, examples }) => {
+      const examplesWithMetadata = examples.map((example) => ({
+        ...example,
+        metadata: {
+          ...example.metadata,
+          source: "Created via MCP",
+        },
+      }));
+
+      const response = await client.POST("/v1/datasets/upload", {
+        body: {
+          action: "create",
+          name,
+          description,
+          inputs: examplesWithMetadata.map((e) => e.input),
+          outputs: examplesWithMetadata.map((e) => e.output),
+          metadata: examplesWithMetadata.map((e) => e.metadata),
+        },
+        params: {
+          query: { sync: true },
+        },
+      });
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              dataset_name: name,
+              dataset_id: response.data?.data?.dataset_id,
+              message: "Dataset created successfully",
+            }, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "list-dataset-versions",
+    LIST_DATASET_VERSIONS_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset"),
+    },
+    async ({ datasetId }) => {
+      const response = await client.GET("/v1/datasets/{id}/versions", {
+        params: {
+          path: { id: datasetId },
+        },
+      });
+      return {
+        content: [
+          { type: "text", text: JSON.stringify(response.data?.data ?? [], null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "export-dataset-csv",
+    EXPORT_DATASET_CSV_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset to export"),
+    },
+    async ({ datasetId }) => {
+      const response = await client.GET("/v1/datasets/{id}/csv", {
+        params: {
+          path: { id: datasetId },
+        },
+        parseAs: "text",
+      });
+      return {
+        content: [
+          { type: "text", text: response.data as string },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "export-dataset-openai-evals",
+    EXPORT_DATASET_OPENAI_EVALS_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset to export"),
+    },
+    async ({ datasetId }) => {
+      const response = await client.GET("/v1/datasets/{id}/jsonl/openai_evals", {
+        params: {
+          path: { id: datasetId },
+        },
+        parseAs: "text",
+      });
+      return {
+        content: [
+          { type: "text", text: response.data as string },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "export-dataset-openai-ft",
+    EXPORT_DATASET_OPENAI_FT_DESCRIPTION,
+    {
+      datasetId: z.string().describe("The ID of the dataset to export"),
+    },
+    async ({ datasetId }) => {
+      const response = await client.GET("/v1/datasets/{id}/jsonl/openai_ft", {
+        params: {
+          path: { id: datasetId },
+        },
+        parseAs: "text",
+      });
+      return {
+        content: [
+          { type: "text", text: response.data as string },
         ],
       };
     }

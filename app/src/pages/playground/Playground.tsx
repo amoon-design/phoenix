@@ -18,16 +18,23 @@ import {
   View,
 } from "@phoenix/components";
 import { ConfirmNavigationDialog } from "@phoenix/components/ConfirmNavigation";
+import {
+  PlaygroundWizardButton,
+  WizardGeneratedConfig,
+} from "@phoenix/components/playgroundWizard";
 import { compactResizeHandleCSS } from "@phoenix/components/resize";
 import { StopPropagation } from "@phoenix/components/StopPropagation";
 import { TemplateFormats } from "@phoenix/components/templateEditor/constants";
+import { ProviderToCredentialsConfigMap } from "@phoenix/constants/generativeConstants";
+import { useCredentialsContext } from "@phoenix/contexts/CredentialsContext";
 import {
   PlaygroundProvider,
   usePlaygroundContext,
+  usePlaygroundStore,
 } from "@phoenix/contexts/PlaygroundContext";
 import { usePreferencesContext } from "@phoenix/contexts/PreferencesContext";
 import { PlaygroundExamplePage } from "@phoenix/pages/playground/PlaygroundExamplePage";
-import { PlaygroundProps } from "@phoenix/store";
+import { generateMessageId, PlaygroundProps } from "@phoenix/store";
 
 import { PlaygroundQuery } from "./__generated__/PlaygroundQuery.graphql";
 import { NUM_MAX_PLAYGROUND_INSTANCES } from "./constants";
@@ -48,6 +55,258 @@ const playgroundWrapCSS = css`
   flex-direction: column;
   height: 100%;
 `;
+
+/**
+ * Helper to normalize provider string to ModelProvider type
+ */
+function normalizeProvider(
+  provider?: string
+): "OPENAI" | "ANTHROPIC" | "GOOGLE" | "AZURE_OPENAI" | "DEEPSEEK" | "XAI" | "OLLAMA" | "AWS" {
+  if (!provider) return "OPENAI";
+  const normalized = provider.toUpperCase().replace(/[^A-Z_]/g, "");
+  switch (normalized) {
+    case "OPENAI":
+      return "OPENAI";
+    case "ANTHROPIC":
+      return "ANTHROPIC";
+    case "GOOGLE":
+    case "GEMINI":
+      return "GOOGLE";
+    case "AZURE_OPENAI":
+    case "AZUREOPENAI":
+    case "AZURE":
+      return "AZURE_OPENAI";
+    case "DEEPSEEK":
+      return "DEEPSEEK";
+    case "XAI":
+    case "GROK":
+      return "XAI";
+    case "OLLAMA":
+      return "OLLAMA";
+    case "AWS":
+    case "BEDROCK":
+    case "AWS_BEDROCK":
+      return "AWS";
+    default:
+      return "OPENAI";
+  }
+}
+
+/**
+ * Wrapper component that handles the wizard configuration application.
+ * This keeps all store access in the Playground file (which already has store access)
+ * and passes only serializable data to the wizard.
+ */
+function PlaygroundWizardButtonWrapper() {
+  const model = usePlaygroundContext((state) => state.instances[0]?.model);
+  const credentialsState = useCredentialsContext((state) => state);
+  const store = usePlaygroundStore();
+  const updateProvider = usePlaygroundContext((state) => state.updateProvider);
+  const updateModel = usePlaygroundContext((state) => state.updateModel);
+  const updateMessage = usePlaygroundContext((state) => state.updateMessage);
+  const addMessage = usePlaygroundContext((state) => state.addMessage);
+  const addInstance = usePlaygroundContext((state) => state.addInstance);
+  const upsertInvocationParameterInput = usePlaygroundContext(
+    (state) => state.upsertInvocationParameterInput
+  );
+  const setDirty = usePlaygroundContext((state) => state.setDirty);
+  const instances = usePlaygroundContext((state) => state.instances);
+
+  const handleApplyConfig = useCallback(
+    (config: WizardGeneratedConfig) => {
+      // eslint-disable-next-line no-console
+      console.log("Wizard config received:", config);
+
+      if (!config.prompts || config.prompts.length === 0) {
+        // eslint-disable-next-line no-console
+        console.error("No prompts in config!");
+        return;
+      }
+
+      // Get current instances
+      const currentInstances = [...instances];
+
+      // Add new instances if needed (up to 4 max)
+      const numPromptsToApply = Math.min(config.prompts.length, NUM_MAX_PLAYGROUND_INSTANCES);
+      const instancesToAdd = numPromptsToApply - currentInstances.length;
+
+      // eslint-disable-next-line no-console
+      console.log(
+        `Applying ${numPromptsToApply} prompts. Current instances: ${currentInstances.length}, adding: ${Math.max(0, instancesToAdd)}`
+      );
+
+      // Add new instances first (they'll be added synchronously to the store)
+      for (let i = 0; i < instancesToAdd; i++) {
+        addInstance();
+      }
+
+      // We need to use a timeout to let the store update with new instances
+      // This is a workaround for the fact that addInstance is synchronous but
+      // our local `instances` won't update until re-render
+      setTimeout(() => {
+        // Apply each prompt config to the corresponding instance
+        for (let i = 0; i < numPromptsToApply; i++) {
+          const promptConfig = config.prompts[i];
+
+          // Get the instance ID - for new instances, we need to get the fresh state
+          const freshState = store.getState();
+          const instance = freshState.instances[i];
+
+          if (!instance) {
+            // eslint-disable-next-line no-console
+            console.error(`Instance ${i} not found after adding`);
+            continue;
+          }
+
+          // Also get fresh messages
+          const freshMessages = freshState.allInstanceMessages;
+
+          // eslint-disable-next-line no-console
+          console.log(`Applying prompt ${promptConfig.label} to instance ${instance.id}`);
+
+          // Apply the config inline to use fresh state
+          const provider = normalizeProvider(promptConfig.modelProvider);
+          const instanceId = instance.id;
+
+          // 1. Update provider if changed
+          if (provider !== instance.model.provider) {
+            updateProvider({ instanceId, provider, modelConfigByProvider: {} });
+          }
+
+          // 2. Update model name
+          if (promptConfig.modelName) {
+            updateModel({ instanceId, patch: { modelName: promptConfig.modelName } });
+          }
+
+          // 3. Update invocation parameters
+          if (promptConfig.invocationParameters) {
+            const { temperature, maxTokens, topP } = promptConfig.invocationParameters;
+            if (temperature !== undefined) {
+              upsertInvocationParameterInput({
+                instanceId,
+                invocationParameterInput: {
+                  invocationName: "temperature",
+                  valueFloat: temperature,
+                },
+              });
+            }
+            if (maxTokens !== undefined) {
+              upsertInvocationParameterInput({
+                instanceId,
+                invocationParameterInput: {
+                  invocationName: "max_tokens",
+                  valueInt: maxTokens,
+                },
+              });
+            }
+            if (topP !== undefined) {
+              upsertInvocationParameterInput({
+                instanceId,
+                invocationParameterInput: {
+                  invocationName: "top_p",
+                  valueFloat: topP,
+                },
+              });
+            }
+          }
+
+          // 4. Update messages
+          if (instance.template.__type === "chat") {
+            const messageIds = instance.template.messageIds;
+            const existingSystemMsgId = messageIds.find(
+              (id) => freshMessages[id]?.role === "system"
+            );
+            const existingUserMsgId = messageIds.find(
+              (id) => freshMessages[id]?.role === "user"
+            );
+
+            if (promptConfig.systemPrompt) {
+              if (existingSystemMsgId !== undefined) {
+                updateMessage({
+                  instanceId,
+                  messageId: existingSystemMsgId,
+                  patch: { content: promptConfig.systemPrompt },
+                });
+              } else {
+                addMessage({
+                  playgroundInstanceId: instanceId,
+                  messages: [
+                    {
+                      id: generateMessageId(),
+                      role: "system",
+                      content: promptConfig.systemPrompt,
+                    },
+                  ],
+                });
+              }
+            }
+
+            if (promptConfig.userMessageTemplate) {
+              if (existingUserMsgId !== undefined) {
+                updateMessage({
+                  instanceId,
+                  messageId: existingUserMsgId,
+                  patch: { content: promptConfig.userMessageTemplate },
+                });
+              } else {
+                addMessage({
+                  playgroundInstanceId: instanceId,
+                  messages: [
+                    {
+                      id: generateMessageId(),
+                      role: "user",
+                      content: promptConfig.userMessageTemplate,
+                    },
+                  ],
+                });
+              }
+            }
+          }
+
+          // 5. Mark dirty
+          setDirty(instanceId, true);
+        }
+
+        // eslint-disable-next-line no-console
+        console.log("All configs applied successfully!");
+      }, 100);
+    },
+    [
+      instances,
+      store,
+      addInstance,
+      updateProvider,
+      updateModel,
+      updateMessage,
+      addMessage,
+      upsertInvocationParameterInput,
+      setDirty,
+    ]
+  );
+
+  // Get credentials for the current provider
+  const provider = model?.provider || "OPENAI";
+  const providerCredentials = credentialsState[provider];
+  const credentialsConfig = ProviderToCredentialsConfigMap[provider] || [];
+  
+  const credentials = credentialsConfig.map((cred) => ({
+    envVarName: cred.envVarName,
+    value: providerCredentials?.[cred.envVarName] ?? "",
+  }));
+
+  const modelConfig = {
+    provider,
+    modelName: model?.modelName || "gpt-4",
+    credentials,
+  };
+
+  return (
+    <PlaygroundWizardButton
+      onApplyConfig={handleApplyConfig}
+      modelConfig={modelConfig}
+    />
+  );
+}
 
 export function Playground(props: Partial<PlaygroundProps>) {
   const { modelProviders } = useLazyLoadQuery<PlaygroundQuery>(
@@ -95,8 +354,9 @@ export function Playground(props: Partial<PlaygroundProps>) {
             alignItems="center"
           >
             <Heading level={1}>Playground</Heading>
-            <Flex direction="row" gap="size-100" alignItems="center">
-              <PlaygroundDatasetSelect />
+              <Flex direction="row" gap="size-100" alignItems="center">
+                <PlaygroundWizardButtonWrapper />
+                <PlaygroundDatasetSelect />
               <PlaygroundCredentialsDropdown />
               <PlaygroundConfigButton />
               <PlaygroundRunButton />
