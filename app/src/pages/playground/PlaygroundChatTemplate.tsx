@@ -1,4 +1,11 @@
-import { PropsWithChildren, useCallback, useMemo, useState } from "react";
+import {
+  PropsWithChildren,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -195,8 +202,25 @@ function MessageEditor({
   updateMessage: (patch: Partial<ChatMessage>) => void;
   messageMode: MessageMode;
 }) {
+  // Track the last content we rendered to detect external updates
+  // (e.g., from the Playground Wizard)
+  const lastRenderedContentRef = useRef<string | undefined>(message.content);
+  const [editorKey, setEditorKey] = useState(0);
+
+  // If the content from the store differs from what we last rendered,
+  // it means an external update occurred (not from user typing).
+  // Force re-mount the editor to pick up the new content.
+  useEffect(() => {
+    if (message.content !== lastRenderedContentRef.current) {
+      lastRenderedContentRef.current = message.content;
+      setEditorKey((prev) => prev + 1);
+    }
+  }, [message.content]);
+
   const onChange = useCallback(
     (val: string) => {
+      // Update our ref so we don't trigger a re-mount for our own changes
+      lastRenderedContentRef.current = val;
       updateMessage({ content: val });
     },
     [updateMessage]
@@ -257,6 +281,7 @@ function MessageEditor({
   return (
     <TemplateEditorWrap>
       <TemplateEditor
+        key={`editor-${message.id}-${editorKey}`}
         height="100%"
         defaultValue={message.content || ""}
         aria-label="Message content"

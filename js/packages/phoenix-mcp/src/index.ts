@@ -2,13 +2,17 @@
 /* eslint-disable no-console */
 import { createClient } from "@arizeai/phoenix-client";
 
+import { initializeAnnotationConfigTools } from "./annotationConfigTools.js";
+import { initializeAnnotationTools } from "./annotationTools.js";
 import { initializeDatasetTools } from "./datasetTools.js";
+import { initializeEvaluationTools } from "./evaluationTools.js";
 import { initializeExperimentTools } from "./experimentTools.js";
 import { initializeProjectTools } from "./projectTools.js";
 import { initializePromptTools } from "./promptTools.js";
 import { initializeReadmeResources } from "./readmeResource.js";
 import { initializeSpanTools } from "./spanTools.js";
 import { initializeSupportTools } from "./supportTools.js";
+import { initializeUserTools } from "./userTools.js";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -43,6 +47,10 @@ initializeDatasetTools({ client, server });
 initializeProjectTools({ client, server });
 initializeSpanTools({ client, server });
 initializeSupportTools({ server });
+initializeAnnotationConfigTools({ client, server });
+initializeAnnotationTools({ client, server });
+initializeEvaluationTools({ client, server });
+initializeUserTools({ client, server });
 
 async function main() {
   // Initialize readme resources first
